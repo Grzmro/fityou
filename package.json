@@ -1,0 +1,38 @@
+{
+  "name": "fityou",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Lokalna aplikacja treningowa: Huawei, Polar, Strava, strefy tętna, forma i osobisty trener",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "vite build && node --disable-warning=ExperimentalWarning --env-file-if-exists=.env --import tsx server/index.ts",
+    "demo": "vite build && node --disable-warning=ExperimentalWarning --import tsx server/index.ts --demo",
+    "dev:server": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env --import tsx --watch server/index.ts",
+    "dev:web": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "node --disable-warning=ExperimentalWarning --import tsx --test \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
+    "@garmin/fitsdk": "^21.223.0",
+    "@hono/node-server": "^2.1.13",
+    "@zip.js/zip.js": "^2.28.0",
+    "fast-xml-parser": "^5.12.1",
+    "hono": "^5.0.5",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5"
+  }
+}
