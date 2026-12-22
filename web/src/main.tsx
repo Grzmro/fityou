@@ -35,7 +35,8 @@ function App() {
   const message = useToast();
   const nav = useRef<HTMLElement>(null);
   // Na wąskim ekranie menu się przewija, więc bieżąca zakładka ma być widoczna.
-  useEffect(() => nav.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center' }), [path]);
+  // Klamry są potrzebne: scrollIntoView zwraca Promise, a React wziąłby go za funkcję sprzątającą.
+  useEffect(() => { nav.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center' }); }, [path]);
   const id = /^\/dziennik\/(\d+)$/.exec(path)?.[1];
   const Page = path === '/zrodla' ? Sources : path === '/profil' ? ProfilePage : NAV.find(([p]) => p === path)?.[2];
   const connected = src && (src.intervals.configured || src.polar.connected);

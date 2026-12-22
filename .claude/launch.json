@@ -1,6 +1,7 @@
 {
   "version": "0.0.1",
   "configurations": [
+    { "name": "fityou", "runtimeExecutable": "npm", "runtimeArgs": ["start"], "port": 8080 },
     { "name": "fityou-demo", "runtimeExecutable": "npm", "runtimeArgs": ["run", "demo"], "port": 8080 }
   ]
 }
