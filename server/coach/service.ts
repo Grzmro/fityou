@@ -1,5 +1,5 @@
 import type { Checkin, FitnessDay, Insight, PlanSession, Readiness, Sport } from '../../shared/types.ts';
-import { predictSeconds, trainingPaces, vdot, type Paces } from '../analysis/efforts.ts';
+import { predictMarathon, predictSeconds, trainingPaces, vdot, type Paces } from '../analysis/efforts.ts';
 import { fitnessSeries } from '../analysis/fitness.ts';
 import { addDays, daysBetween, mondayOf, today } from '../dates.ts';
 import { kvGet, kvSet, transaction, type DB } from '../db.ts';
@@ -38,6 +38,17 @@ export interface RunLevel {
   from: { distance: number; seconds: number; date: string; activityId: number };
   paces: Paces;
   predictions: { km: number; seconds: number }[];
+  /** Średni kilometraż biegowy z 8 tygodni; od niego zależy prognoza maratonu. */
+  weeklyKm: number;
+}
+
+const MARATHON = 42.195;
+function weeklyRunKm(db: DB): number {
+  const now = today();
+  const runs = listActivities(db, { sport: 'run', from: addDays(now, -56) }).filter((a) => a.distanceM);
+  if (!runs.length) return 0;
+  const weeks = Math.min(8, Math.max(1, daysBetween(runs.at(-1)!.startLocal.slice(0, 10), now) / 7));
+  return runs.reduce((s, a) => s + a.distanceM!, 0) / 1000 / weeks;
 }
 
 /** Poziom biegowy z najlepszego odcinka 3–21 km z ostatnich 120 dni. */
@@ -47,9 +58,13 @@ export function runLevel(db: DB): RunLevel | null {
   let best: RunLevel | null = null;
   for (const r of rows) {
     const v = vdot(r.target, r.value);
-    if (!best || v > best.vdot) best = { vdot: v, from: { distance: r.target, seconds: r.value, date: r.date, activityId: r.id }, paces: trainingPaces(v), predictions: [] };
+    if (!best || v > best.vdot) best = { vdot: v, from: { distance: r.target, seconds: r.value, date: r.date, activityId: r.id }, paces: trainingPaces(v), predictions: [], weeklyKm: 0 };
   }
-  if (best) best.predictions = [5, 10, 21.0975, 42.195].map((km) => ({ km, seconds: predictSeconds(best.vdot, km * 1000) }));
+  if (!best) return null;
+  const { vdot: v, from } = best;
+  best.weeklyKm = weeklyRunKm(db);
+  best.predictions = [5, 10, 21.0975].map((km) => ({ km, seconds: predictSeconds(v, km * 1000) }));
+  best.predictions.push({ km: MARATHON, seconds: Math.max(predictSeconds(v, MARATHON * 1000), predictMarathon(from.distance, from.seconds, best.weeklyKm)) });
   return best;
 }
 
@@ -75,7 +90,7 @@ export function generateWeek(db: DB, monday: string): void {
   // Przy krótkiej historii dzieli przez faktyczną liczbę tygodni, żeby nie zaniżyć średniej.
   const weeks = firstDate ? Math.min(4, Math.max(1, daysBetween(firstDate, now) / 7)) : 4;
   const longest: Partial<Record<Sport, number>> = {};
-  for (const a of recent) longest[a.sport] = Math.max(longest[a.sport] ?? 0, (a.movingS ?? a.durationS) / 60);
+  for (const a of listActivities(db, { from: addDays(now, -30), to: addDays(now, -1) })) longest[a.sport] = Math.max(longest[a.sport] ?? 0, (a.movingS ?? a.durationS) / 60);
   const plan = planWeek({
     monday,
     goal: p.goal,
@@ -123,11 +138,11 @@ export function insights(db: DB): Insight[] {
   const settled = f.length >= SETTLED_DAYS;
   if (weekAgo && settled && last.ctl > 15) {
     const ramp = last.ctl - weekAgo.ctl;
-    if (ramp > 7) out.push({ tone: 'warn', title: 'Obciążenie rośnie za szybko', text: `Forma wzrosła o ${pl(ramp, 1)} pkt w tydzień. Bezpieczniej trzymać się 3–6. Następny tydzień zrób lżejszy.` });
-    else if (ramp >= 1.5) out.push({ tone: 'good', title: 'Forma rośnie w dobrym tempie', text: `+${pl(ramp, 1)} pkt w tydzień. Tak trzymaj.` });
+    if (ramp > 7) out.push({ tone: 'info', title: 'Obciążenie rośnie szybko', text: `Forma wzrosła o ${pl(ramp, 1)} pkt w tydzień. To nie jest zbadana granica kontuzji, tylko znak, że zmęczenie się zbiera. Sprawdź samopoczucie i nie wydłużaj teraz pojedynczych biegów.` });
+    else if (ramp >= 1.5) out.push({ tone: 'good', title: 'Forma rośnie', text: `+${pl(ramp, 1)} pkt w tydzień.` });
     else if (ramp < -4) out.push({ tone: 'info', title: 'Forma spada', text: `${pl(ramp, 1)} pkt w tydzień. Przy planowanym odpoczynku to w porządku, w innym razie wróć do regularności.`.replace('-', '−') });
   }
-  if (settled && last.ctl > 15 && last.tsb < -25) out.push({ tone: 'warn', title: 'Duże zmęczenie', text: `Świeżość ${pl(last.tsb).replace('-', '−')}. Zaplanuj 2–3 lżejsze dni, zanim dołożysz kolejny akcent.` });
+  if (settled && last.ctl > 15 && last.tsb < -25) out.push({ tone: 'warn', title: 'Duże zmęczenie', text: `Świeżość ${pl(last.tsb).replace('-', '−')}. To rachunek z treningów, nie pomiar, więc zestaw go z samopoczuciem. Jeśli też je czujesz, zrób 2–3 lżejsze dni przed kolejnym akcentem.` });
 
   const zones = [0, 0, 0, 0, 0];
   for (const r of db.prepare(`SELECT json_extract(analysis, '$.zoneSeconds') AS z FROM activities WHERE merged_into IS NULL AND deleted = 0 AND sport IN ('run', 'ride', 'swim') AND start_local >= ?`).all(addDays(now, -28)) as { z: string | null }[]) {
@@ -136,17 +151,20 @@ export function insights(db: DB): Insight[] {
   const total = zones.reduce((a, b) => a + b, 0);
   if (total > 4 * 3600) {
     const easy = ((zones[0] + zones[1]) / total) * 100;
-    const grey = (zones[2] / total) * 100;
-    if (easy < 70) out.push({ tone: 'warn', title: 'Za mało spokojnego treningu', text: `Tylko ${pl(easy)}% czasu z 28 dni to Z1–Z2, a ${pl(grey)}% wpada w Z3. Celuj w około 80% spokojnie: zwolnij łatwe treningi.` });
+    if (easy < 70) out.push({ tone: 'warn', title: 'Za mało spokojnego treningu', text: `Tylko ${pl(easy)}% czasu z 28 dni to Z1–Z2. Dobrze zbadane plany, piramidalny i spolaryzowany, trzymają tam około 80%. Zacznij od zwolnienia łatwych treningów.` });
     else out.push({ tone: 'good', title: 'Dobry rozkład intensywności', text: `${pl(easy)}% czasu z 28 dni w Z1–Z2.` });
   }
 
   const runs = all.filter((a) => a.sport === 'run' && a.distanceM);
   if (runs.length >= 4) {
-    const [latest, ...before] = runs;
-    const prior = Math.max(0, ...before.filter((r) => r.startLocal >= addDays(latest.startLocal.slice(0, 10), -30)).map((r) => r.distanceM!));
-    const jump = prior ? (latest.distanceM! / prior - 1) * 100 : 0;
-    if (jump > 15 && latest.startLocal >= addDays(now, -7)) out.push({ tone: 'warn', title: 'Skok długości biegu', text: `Ostatni bieg był o ${pl(jump)}% dłuższy niż najdłuższy z 30 poprzednich dni. Kolejny skróć i obserwuj ścięgna oraz łydki.` });
+    // Lista jest od najnowszych, więc wcześniejsze biegi leżą za bieżącym.
+    const jumps = runs.flatMap((r, i) => {
+      const date = r.startLocal.slice(0, 10);
+      const prior = Math.max(0, ...runs.slice(i + 1).filter((x) => x.startLocal >= addDays(date, -30)).map((x) => x.distanceM!));
+      return date >= addDays(now, -7) && prior && r.distanceM! - prior > 500 ? [{ date, jump: (r.distanceM! / prior - 1) * 100 }] : [];
+    });
+    const top = jumps.sort((a, b) => b.jump - a.jump)[0];
+    if (top?.jump > 10) out.push({ tone: 'warn', title: 'Skok długości biegu', text: `Bieg z ${Number(top.date.slice(8))}.${top.date.slice(5, 7)} był o ${pl(top.jump)}% dłuższy niż najdłuższy z 30 poprzednich dni. W badaniu 5205 biegaczy skoki powyżej 10% wiązały się z większą liczbą kontuzji. Następne biegi skróć i obserwuj ścięgna oraz łydki.` });
   }
   const p = getProfile(db);
   const lastStrength = listActivities(db, { sport: 'strength', limit: 1 })[0];
@@ -155,7 +173,7 @@ export function insights(db: DB): Insight[] {
     if (gap == null || gap > 9) out.push({ tone: 'info', title: 'Siła czeka', text: gap == null ? 'Nie mam jeszcze żadnego treningu siłowego. Zacznij od szablonu A w zakładce Siła.' : `Ostatni trening siłowy był ${gap} dni temu. Wystarczą dwa krótkie w tygodniu.` });
   }
   const guess = getPhysio(db, p.goal.mainSport);
-  if (guess.lthrEstimated) out.push({ tone: 'info', title: 'Strefy oparte na szacunku', text: 'Zrób test: 30 minut równo i mocno, solo. Średnie tętno z ostatnich 20 minut to Twój próg. Aplikacja wykryje go sama i poprosi o potwierdzenie.' });
+  if (guess.lthrEstimated) out.push({ tone: 'info', title: 'Strefy oparte na szacunku', text: 'Zrób test: 30 minut równo i mocno, solo. Średnie tętno z ostatnich 20 minut to Twój próg. Aplikacja wykryje go sama i poprosi o potwierdzenie. Do tego czasu granice stref mogą być przesunięte o kilkanaście uderzeń.' });
   const pending = (db.prepare(`SELECT COUNT(*) AS n FROM observations WHERE status = 'pending'`).get() as { n: number }).n;
   if (pending) out.push({ tone: 'info', title: 'Nowy pomiar progu do potwierdzenia', text: `Czeka ${pending}. Otwórz Strefy i zdecyduj, czy to był miarodajny wysiłek.` });
   const order = { warn: 0, info: 1, good: 2 };

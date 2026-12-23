@@ -1,3 +1,5 @@
+import type { Goal } from '../../shared/types.ts';
+
 export interface Exercise {
   id: string;
   name: string;
@@ -7,6 +9,8 @@ export interface Exercise {
   reps: [number, number];
   step: number;
   cue: string;
+  /** Skoki: liczy się jakość odbicia, więc nie ma progresji. */
+  jump?: boolean;
 }
 
 const EX = (id: string, name: string, kind: Exercise['kind'], sets: number, reps: [number, number], step: number, cue: string): Exercise => ({ id, name, kind, sets, reps, step, cue });
@@ -32,6 +36,7 @@ export const EXERCISES: Record<string, Exercise> = Object.fromEntries(
     EX('dbpress', 'Wyciskanie hantli nad głowę', 'weight', 3, [8, 12], 2, 'Stój stabilnie, brzuch napięty.'),
     EX('lunge', 'Wykroki', 'weight', 3, [8, 12], 2, 'Długi krok, kolano nad stopą.'),
     EX('bridge', 'Most biodrowy jednonóż', 'body', 3, [8, 15], 0, 'Biodra poziomo przez cały ruch.'),
+    { ...EX('pogo', 'Podskoki na sztywnych kostkach', 'body', 3, [6, 10], 0, 'Na początku, po rozgrzewce. Krótki kontakt z podłożem. Pomiń przy bólu łydki, ścięgna lub kolana.'), jump: true },
   ].map((e) => [e.id, e]),
 );
 
@@ -41,6 +46,20 @@ export const TEMPLATES: Record<string, { name: string; exercises: string[] }> = 
   'home-A': { name: 'Siła A · dom', exercises: ['goblet', 'pushup', 'dbrow', 'dbrdl', 'calf', 'plank'] },
   'home-B': { name: 'Siła B · dom', exercises: ['lunge', 'dbpress', 'dbrow', 'bridge', 'pushup', 'sideplank'] },
 };
+
+/** Zakresy odpowiadające około 80% maksimum przy 2 powtórzeniach zapasu. */
+const HEAVY: Record<string, [number, number]> = { squat: [4, 6], deadlift: [3, 5], split: [5, 8], calf: [6, 10] };
+
+/**
+ * Ćwiczenia szablonu pod cel. Biegaczom ekonomię poprawia ciężka siła i skoki,
+ * a lżejsze serie na wiele powtórzeń już nie; początkujący najpierw uczą się ruchu.
+ */
+export function exercisesFor(template: string, goal: Goal): Exercise[] {
+  const list = TEMPLATES[template].exercises.map((e) => EXERCISES[e]);
+  const runner = goal.mainSport === 'run' && (goal.type === 'race' || goal.type === 'fitness') && goal.level !== 'beginner';
+  if (!runner) return list;
+  return [EXERCISES.pogo, ...list.map((e) => (template.startsWith('gym') && HEAVY[e.id] ? { ...e, reps: HEAVY[e.id] } : e))];
+}
 
 export interface LoggedSet {
   date: string;
@@ -64,6 +83,7 @@ export function suggestNext(ex: Exercise, history: LoggedSet[]): Suggestion {
   const [lo, hi] = ex.reps;
   const unit = ex.kind === 'time' ? ' s' : '';
   const range = `${lo}–${hi}${unit}`;
+  if (ex.jump) return { weight: 0, reps: range, reason: 'Liczy się sprężystość. Nie dokładaj powtórzeń ani ciężaru.' };
   if (!history.length) {
     return { weight: null, reps: range, reason: ex.kind === 'weight' ? 'Pierwszy raz: dobierz ciężar, przy którym zostają 2–3 powtórzenia zapasu.' : 'Pierwszy raz: skończ z lekkim zapasem.' };
   }

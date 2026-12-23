@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bestEfforts, paceAt, predictSeconds, vdot } from '../server/analysis/efforts.ts';
+import { bestEfforts, paceAt, predictMarathon, predictSeconds, vdot } from '../server/analysis/efforts.ts';
 import { fitnessSeries } from '../server/analysis/fitness.ts';
 import { activityLoad, hrLoad, timeInZones, zonesFor } from '../server/analysis/hr.ts';
 import { elevationGain, resample } from '../server/analysis/series.ts';
@@ -18,6 +18,22 @@ test('godzina na progu daje 100 punktów, a spokojna wyraźnie mniej', () => {
   assert.ok(near(hrLoad(new Array(3600).fill(170), model), 100, 0.1));
   const easy = hrLoad(new Array(3600).fill(135), model);
   assert.ok(easy > 35 && easy < 60, `spokojna godzina: ${easy}`);
+});
+
+test('LT1 z laboratorium wyznacza górę Z2, a wartość bez sensu jest pomijana', () => {
+  const z = zonesFor('run', 170, 190, 140);
+  assert.equal(z[1].hi, 139);
+  assert.equal(z[2].lo, 140);
+  assert.equal(z[4].lo, 170);
+  assert.ok(z.every((x, i) => x.hi > x.lo && (i === 0 || x.lo === z[i - 1].hi + 1)));
+  assert.deepEqual(zonesFor('run', 170, 190, 169), zonesFor('run', 170, 190));
+});
+
+test('maraton: ten sam wynik na 10 km, a kilometraż zmienia prognozę', () => {
+  const at = (km: number) => predictMarathon(10_000, 45 * 60, km) / 60;
+  assert.ok(at(30) > at(60) && at(60) > at(90));
+  // Ręcznie: Riegel k = 1,07 daje 3,3512 m/s; przy 40 km/tydz. wychodzi 3,1039 m/s.
+  assert.ok(near(at(40), 42_195 / 3.1039 / 60, 1), String(at(40)));
 });
 
 test('czas w strefach pomija braki odczytu', () => {
@@ -89,6 +105,39 @@ test('DFA α1: biały szum około 0,5, błądzenie losowe około 1,5', () => {
   let x = 500;
   const walk = Array.from({ length: 4000 }, () => (x += 4 * rnd()));
   assert.ok(near(dfaAlpha1(walk)!, 1.5, 0.15), String(dfaAlpha1(walk)));
+});
+
+/** Odstępy RR, w których α1 maleje z tętnem; `shift` udaje zmęczenie: ten sam spadek przy niższym tętnie. */
+function rrFor(blocks: [min: number, hr: number, shift?: number][]): number[] {
+  let seed = 11;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) - 0.5;
+  const out: number[] = [];
+  let slow = 0;
+  let prev = 0;
+  let from = blocks[0][1];
+  for (const [min, to, shift = 0] of blocks) {
+    for (let ms = 0; ms < min * 60_000; ms += out[out.length - 1]) {
+      const hr = from + ((to - from) * ms) / (min * 60_000);
+      const share = Math.min(1, Math.max(0, (178 - shift - hr) / 65));
+      slow = 0.9 * slow + 8 * rnd() * share;
+      const white = 5 * rnd();
+      out.push(60_000 / hr + slow + white - 0.5 * prev * (1 - share));
+      prev = white;
+    }
+    from = to;
+  }
+  return out;
+}
+
+test('progi z opaski: tylko pierwsze narastanie, bez interwałów', () => {
+  const ramp: [number, number][] = [120, 132, 142, 150, 158, 165, 171, 177].map((hr) => [5, hr]);
+  const fresh = detectFromRr(rrFor(ramp));
+  assert.ok(fresh.some((f) => f.kind === 'LT1'), JSON.stringify(fresh));
+  assert.match(fresh[0].reason, /12 bpm/);
+  const tired = detectFromRr(rrFor([...ramp, [5, 110, 12], ...ramp.slice(1, 7).map(([m, hr]): [number, number, number] => [m, hr, 12])]));
+  assert.deepEqual(tired.map((f) => f.value), fresh.map((f) => f.value));
+  const intervals = Array.from({ length: 8 }, (): [number, number][] => [[3, 172], [3, 135]]).flat();
+  assert.deepEqual(detectFromRr(rrFor([[10, 130], ...intervals])), []);
 });
 
 test('za krótki zapis RR nie daje progów', () => assert.deepEqual(detectFromRr(new Array(200).fill(600)), []));

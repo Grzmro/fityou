@@ -15,6 +15,8 @@ Odpowiadaj krótko: najpierw rekomendacja, potem liczby, które za nią stoją. 
 
 Aplikacja sama układa plan. Jeśli proponujesz zmianę, powiedz dokładnie, co zmienić w planie, bo sam go nie edytujesz.
 
+Zasady oparte na badaniach, z których korzysta plan: pojedynczy bieg najwyżej o 10% dłuższy niż najdłuższy z 30 dni; około 80% czasu spokojnie; przed startem mniejsza objętość przy tej samej intensywności; samopoczucie waży więcej niż HRV i TSB. TSB i tempo wzrostu CTL to wskaźniki pomocnicze, nie granice kontuzji. Nie wymyślaj nazwisk ani wyników badań; źródła są w zakładce Badania.
+
 Przy bólu, zawrotach głowy, bólu w klatce, omdleniu albo objawach choroby zaleć przerwanie treningu i konsultację z lekarzem. Nie stawiaj diagnoz i nie układaj diet leczniczych.`;
 
 export interface ChatMessage {
@@ -79,7 +81,7 @@ export function athleteContext(db: DB): string {
     p.birthYear ? `Wiek: ok. ${new Date().getFullYear() - p.birthYear}` : 'Wiek: nieznany',
     ...(['run', 'ride', 'swim'] as const).map((s) => {
       const x = getPhysio(db, s);
-      return `${SPORT_LABEL[s]}: LTHR ${x.lthr}${x.lthrEstimated ? ' (szacunek)' : ''}, HRmax ${x.hrMax} (${x.hrMaxSource}), strefy ${x.zones.map((z) => `Z${z.n} ${z.lo}-${z.hi}`).join(', ')}`;
+      return `${SPORT_LABEL[s]}: LTHR ${x.lthr}${x.lthrEstimated ? ' (szacunek)' : x.lthrMargin ? ` (±${x.lthrMargin})` : ''}, HRmax ${x.hrMax} (${x.hrMaxSource}), strefy ${x.zones.map((z) => `Z${z.n} ${z.lo}-${z.hi}`).join(', ')}`;
     }),
     f ? `Forma CTL ${n(f.ctl)}, zmęczenie ATL ${n(f.atl)}, świeżość TSB ${n(f.tsb)}` : 'Forma: brak treningów',
     `Gotowość dziś: ${r.score ?? '—'}/100, ${r.headline} ${r.parts.map((x) => `${x.label}: ${x.detail}`).join('; ')}`,

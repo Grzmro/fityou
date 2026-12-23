@@ -43,8 +43,8 @@ export function Zones() {
         <>
           <Section n={1} title="Profil i 5 stref" side={<span className="small muted">{p.version ? `Wersja ${p.version}${p.lthrDate ? ` · pomiar ${day(p.lthrDate, true)}` : ''}` : 'Jeszcze bez pomiaru'}</span>}>
             <div className="stats" style={{ marginBottom: 32 }}>
-              <Stat label="Próg (LTHR)" value={p.lthr} unit="bpm" note={p.lthrEstimated ? p.lthrSource : METHOD[p.lthrSource] ?? p.lthrSource} />
-              <Stat label="LT1 (tlenowy)" value={p.lt1 ?? '—'} unit={p.lt1 ? 'bpm' : undefined} note={p.lt1 ? undefined : 'brak pomiaru'} />
+              <Stat label="Próg (LTHR)" value={p.lthr} unit="bpm" note={`${METHOD[p.lthrSource] ?? p.lthrSource}${p.lthrMargin ? `, ±${p.lthrMargin} bpm` : ''}`} />
+              <Stat label="LT1 (tlenowy)" value={p.lt1 ?? '—'} unit={p.lt1 ? 'bpm' : undefined} note={!p.lt1 ? 'brak pomiaru' : p.lt1InZones ? 'wyznacza górę Z2' : 'orientacyjnie, stref nie zmienia'} />
               <Stat label="LT2 (beztlenowy)" value={p.lt2 ?? '—'} unit={p.lt2 ? 'bpm' : undefined} note={p.lt2 ? undefined : 'brak pomiaru'} />
               <Stat label="HRmax" value={p.hrMax} unit="bpm" note={p.hrMaxSource} />
               <Stat label="Spoczynkowe" value={p.hrRest} unit="bpm" note={p.hrRestSource} />
@@ -54,12 +54,14 @@ export function Zones() {
               <div>
                 {data.paces ? <><p className="chart-title">Tempa treningowe</p><table><tbody>
                   <tr><td>Spokojne</td><td className="r">{clock(data.paces.easy[0])}–{clock(data.paces.easy[1])}/km</td></tr>
-                  <tr><td>Maratońskie</td><td className="r">{clock(data.paces.marathon)}/km</td></tr>
+                  <tr><td>Tempo (Z3)</td><td className="r">{clock(data.paces.marathon)}/km</td></tr>
                   <tr><td>Progowe</td><td className="r">{clock(data.paces.threshold)}/km</td></tr>
                   <tr><td>Interwałowe</td><td className="r">{clock(data.paces.interval)}/km</td></tr>
                 </tbody></table></> : <p className="muted">{p.lt1 && p.lt2 ? `Model 3-strefowy: spokojnie do ${p.lt1}, umiarkowanie do ${p.lt2}, mocno powyżej.` : 'LT1 i LT2 policzę z odstępów RR opaski Polar. Zrób trening narastający od truchtu do mocnego tempa.'}</p>}
               </div>
             </div>
+            {p.lthrEstimated && <p className="small muted" style={{ marginTop: 20, maxWidth: '72ch' }}>To szacunek, więc granice stref mogą być przesunięte o kilkanaście uderzeń. Zrób test 30 minut: u biegaczy mylił się o około 8 bpm. <Link to="/badania" className="link">Skąd to wiem</Link></p>}
+            {!p.lthrEstimated && sport === 'ride' && p.lthrMargin && <p className="small muted" style={{ marginTop: 20, maxWidth: '72ch' }}>Na rowerze test 30 minut zawyżał próg średnio o 6–7 bpm. Akcenty zaczynaj od dołu strefy. <Link to="/badania" className="link">Skąd to wiem</Link></p>}
             <Manual sport={sport} />
           </Section>
           <Section n={2} title="Pomiary i kolejka zatwierdzeń" side={rejected > 0 && <button className="btn sm quiet" onClick={() => setAll(!all)}>{all ? 'Ukryj odrzucone' : `Pokaż odrzucone (${rejected})`}</button>}>

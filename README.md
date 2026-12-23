@@ -59,13 +59,17 @@ Model to Claude Opus 5.6. Anthropic przechowuje jego zapytania przez 30 dni. Gdy
 
 | Co | Jak |
 | --- | --- |
-| Strefy | Od progu (LTHR), osobno dla biegu, roweru i pływania. Bez pomiaru próg to 90% HRmax i jest oznaczony jako szacunek. |
-| Próg | Najmocniejsze równe 30 minut, średnia z ostatnich 20. Obowiązuje dopiero po Twoim zatwierdzeniu. |
-| LT1 i LT2 | Zmienność odstępów RR z opaski (DFA α1 = 0,75 i 0,5). To przybliżenie testu z laboratorium. |
+| Strefy | Od progu (LTHR), osobno dla biegu, roweru i pływania. Bez pomiaru próg to 90% HRmax i jest oznaczony jako szacunek. LT1 z laboratorium wyznacza górę Z2. |
+| Próg | Najmocniejsze równe 30 minut, średnia z ostatnich 20, błąd około ±8 bpm. Obowiązuje dopiero po Twoim zatwierdzeniu. |
+| LT1 i LT2 | Zmienność odstępów RR z opaski (DFA α1 = 0,75 i 0,5), tylko z pierwszego narastania tętna i przy najwyżej 3% artefaktów. Błąd u pojedynczej osoby to około ±12 bpm, więc LT1 z opaski nie przesuwa stref. |
+| Gotowość | Ankieta 40%, HRV 25% (średnia z 7 dni wobec normy z 28 dni ± pół odchylenia), sen 20%, tętno spoczynkowe 10%, świeżość 5%. |
 | Obciążenie | Godzina na progu to 100 pkt. Bez tętna liczy się z RPE. |
 | Forma, zmęczenie, świeżość | Średnie wykładnicze obciążenia z 42 i 7 dni oraz ich różnica. |
-| Tempa i prognozy | VDOT Danielsa z najlepszego odcinka 3–21 km z ostatnich 120 dni. |
-| Plan | Trzy tygodnie budowy i jeden lżejszy, zejście z obciążenia przed startem, długi bieg dłuższy najwyżej o 10% od najdłuższego z 4 tygodni. |
+| Tempa i prognozy | VDOT Danielsa z najlepszego odcinka 3–21 km z ostatnich 120 dni. Maraton także z tygodniowego kilometrażu, z błędem około 15 minut. |
+| Plan | Trzy tygodnie budowy i jeden lżejszy. Przed startem 2 tygodnie z mniejszą objętością i krótkimi akcentami, przed maratonem 3. Bieg dłuższy najwyżej o 10% od najdłuższego z 30 dni. |
+| Siła | Najpierw powtórzenia, potem ciężar. Biegacze trenujący regularnie dostają cięższe serie i krótkie skoki. |
+
+Źródła, wyniki i ograniczenia każdej reguły są w aplikacji, w zakładce **Badania** (`shared/evidence.ts`).
 
 To narzędzie treningowe, nie medyczne. Przy bólu w klatce, zawrotach głowy, omdleniu albo urazie przerwij trening i skontaktuj się z lekarzem.
 

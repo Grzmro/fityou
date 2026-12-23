@@ -1,5 +1,5 @@
 import type { Checkin, PlanSession, Readiness, ReadinessPart } from '../../shared/types.ts';
-import { stdev } from '../analysis/series.ts';
+import { hrvBand } from '../../shared/hrv.ts';
 import { addDays } from '../dates.ts';
 import type { WellnessRow } from '../store.ts';
 
@@ -20,7 +20,7 @@ function series(rows: WellnessRow[], key: 'hrv' | 'rhr', date: string): { latest
   const fresh = sources.filter((s) => s.length && s[s.length - 1].date >= addDays(date, -1)).sort((a, b) => b.length - a.length)[0];
   if (!fresh) return null;
   const weekFrom = addDays(date, -6);
-  const base = fresh.filter((r) => r.date < weekFrom).map((r) => r[key]!);
+  const base = fresh.filter((r) => r.date < weekFrom && r.date >= addDays(weekFrom, -28)).map((r) => r[key]!);
   if (base.length < 10) return null;
   return { latest: fresh[fresh.length - 1][key]!, week: fresh.filter((r) => r.date >= weekFrom).map((r) => r[key]!), base };
 }
@@ -30,31 +30,34 @@ export function computeReadiness({ date, wellness, checkin, tsb }: Input): Readi
   const parts: (ReadinessPart & { weight: number })[] = [];
   let hrvZ = 0;
   let rhrDiff = 0;
+  let feeling: number | null = null;
 
   const hrv = series(wellness, 'hrv', date);
-  if (hrv) {
-    const base = hrv.base.map(Math.log);
-    const m = avg(base);
-    const sd = Math.max(0.05, stdev(base));
-    hrvZ = 0.5 * ((avg(hrv.week.map(Math.log)) - m) / sd) + 0.5 * ((Math.log(hrv.latest) - m) / sd);
-    parts.push({ key: 'hrv', label: 'HRV', weight: 0.3, score: clamp(75 + 22 * hrvZ), detail: `${pl(hrv.latest)} ms, Twoja norma ${pl(Math.exp(m))} ms` });
+  const band = hrv && hrvBand(hrv.base);
+  // Pojedyncza noc bywa przypadkowa, dlatego z normą porównuje się średnią z 7 dni.
+  if (hrv && band && hrv.week.length >= 3) {
+    const week = avg(hrv.week.map(Math.log));
+    hrvZ = (week - band.mean) / band.sd;
+    const score = hrvZ >= -0.5 ? 80 + 10 * Math.min(1, hrvZ) : Math.max(45, 64 - 20 * (-0.5 - hrvZ));
+    parts.push({ key: 'hrv', label: 'HRV', weight: 0.25, score: clamp(score), detail: `średnia z 7 dni ${pl(Math.exp(week))} ms, norma ${pl(band.lo)}–${pl(band.hi)} ms` });
   }
   const rhr = series(wellness, 'rhr', date);
   if (rhr) {
     rhrDiff = rhr.latest - avg(rhr.base);
-    parts.push({ key: 'rhr', label: 'Tętno spoczynkowe', weight: 0.15, score: clamp(80 - 6 * rhrDiff), detail: `${pl(rhr.latest)} bpm (${rhrDiff >= 0 ? '+' : '−'}${pl(Math.abs(rhrDiff), 1)} do normy)` });
+    parts.push({ key: 'rhr', label: 'Tętno spoczynkowe', weight: 0.1, score: clamp(80 - 6 * rhrDiff), detail: `${pl(rhr.latest)} bpm (${rhrDiff >= 0 ? '+' : '−'}${pl(Math.abs(rhrDiff), 1)} do normy)` });
   }
   const slept = wellness.filter((w) => w.sleepS && w.date <= date && w.date >= addDays(date, -1)).at(-1);
   if (slept) {
     const h = slept.sleepS! / 3600;
-    parts.push({ key: 'sleep', label: 'Sen', weight: 0.2, score: clamp(95 - Math.max(0, 8 - h) * 20), detail: `${Math.floor(Math.round(h * 60) / 60)} h ${Math.round(h * 60) % 60} min` });
+    parts.push({ key: 'sleep', label: 'Sen', weight: 0.2, score: clamp(95 - Math.max(0, 8 - h) * 20), detail: `${Math.floor(Math.round(h * 60) / 60)} h ${Math.round(h * 60) % 60} min${h <= 6 ? ' · krótko, odłóż testy i rekordy' : ''}` });
   }
   if (checkin) {
     const m = (checkin.sleep + checkin.energy + (6 - checkin.soreness) + (6 - checkin.stress)) / 4;
-    parts.push({ key: 'checkin', label: 'Samopoczucie', weight: 0.3, score: clamp(((m - 1) / 4) * 100), detail: checkin.pain ? 'zgłoszony ból' : `średnio ${pl(m, 1)} na 5` });
+    feeling = ((m - 1) / 4) * 100;
+    parts.push({ key: 'checkin', label: 'Samopoczucie', weight: 0.4, score: clamp(feeling), detail: checkin.pain ? 'zgłoszony ból' : `średnio ${pl(m, 1)} na 5` });
   }
   if (tsb != null) {
-    parts.push({ key: 'tsb', label: 'Świeżość', weight: 0.15, score: clamp(80 + 1.75 * Math.min(10, tsb)), detail: `TSB ${tsb >= 0 ? '+' : '−'}${pl(Math.abs(tsb))}` });
+    parts.push({ key: 'tsb', label: 'Świeżość', weight: 0.05, score: clamp(80 + 1.75 * Math.min(10, tsb)), detail: `TSB ${tsb >= 0 ? '+' : '−'}${pl(Math.abs(tsb))}` });
   }
 
   if (checkin?.pain) return { score: null, level: 'red', headline: 'Zgłaszasz ból. Dziś bez treningu.', parts };
@@ -62,7 +65,9 @@ export function computeReadiness({ date, wellness, checkin, tsb }: Input): Readi
   const weight = parts.reduce((a, p) => a + p.weight, 0);
   let score = clamp(parts.reduce((a, p) => a + p.weight * p.score, 0) / weight);
   // Dwa niezależne sygnały niedoregenerowania ważą więcej niż dobre samopoczucie.
-  if (hrvZ <= -1.5 && rhrDiff >= 4) score = Math.min(score, 44);
+  if (hrvZ <= -1 && rhrDiff >= 4) score = Math.min(score, 44);
+  // HRV poniżej normy zdejmuje akcent, chyba że sam czujesz się wyraźnie dobrze.
+  if (hrvZ < -0.5 && (feeling == null || feeling < 70)) score = Math.min(score, 64);
   const level = score >= 65 ? 'green' : score >= 45 ? 'amber' : 'red';
   const headline = { green: 'Organizm gotowy na zaplanowany wysiłek.', amber: 'Trenuj, ale zdejmij intensywność.', red: 'Postaw dziś na regenerację.' }[level];
   return { score, level, headline, parts };

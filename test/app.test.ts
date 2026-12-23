@@ -82,6 +82,31 @@ test('próg: wykryty → zatwierdzony → strefy i obciążenia przeliczone', as
   assert.equal(rows.filter((x: any) => x.status === 'accepted').length, 1);
 });
 
+test('LT1 z laboratorium przesuwa Z2, a próg z opaski ustępuje testowi', async () => {
+  const before = getPhysio(db, 'run');
+  await call('POST', '/observations', { sport: 'run', kind: 'LT1', value: 140 });
+  let p = getPhysio(db, 'run');
+  assert.equal(p.zones[1].hi, 139);
+  assert.equal(p.lt1InZones, true);
+  const strap = db.prepare(`INSERT INTO observations (sport, date, kind, value, method, status, reason) VALUES ('run', ?, ?, ?, 'DFA_ALPHA1', 'accepted', '')`);
+  strap.run(today(), 'LT1', 120);
+  strap.run(today(), 'LT2', 165);
+  p = getPhysio(db, 'run');
+  assert.equal(p.zones[1].hi, 139, 'LT1 z opaski nie rusza stref');
+  assert.deepEqual([p.lthr, p.lthrMargin, p.lthrEstimated], [165, 12, true]);
+  assert.notEqual(p.lthr, before.lthr);
+  await call('POST', '/observations', { sport: 'run', kind: 'LTHR', value: 172 });
+  p = getPhysio(db, 'run');
+  assert.deepEqual([p.lthr, p.lthrMargin, p.lthrEstimated], [172, null, false]);
+});
+
+test('bieg dłuższy o ponad 10% daje ostrzeżenie, nawet gdy po nim był krótszy', async () => {
+  const long = (days: number, km: number) => run(days, { sourceId: `r${days}`, distanceM: km * 1000, streams: undefined });
+  ingest(db, [long(20, 10), long(15, 8), long(10, 9), long(4, 11.5), long(1, 5)]);
+  const jump = async () => (await call('GET', '/overview')).body.insights.find((x: any) => x.title === 'Skok długości biegu');
+  assert.match((await jump()).text, /15%/);
+});
+
 test('odrzucony próg nie wraca do kolejki po przeliczeniu', async () => {
   ingest(db, [run(3, { sourceId: 'prog', durationS: 3000, streams: effort([[10, 135, 2.6], [32, 176, 3.6], [8, 130, 2.4]]) })]);
   const id = (await call('GET', '/zones?sport=run')).body.observations[0].id;

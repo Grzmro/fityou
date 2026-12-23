@@ -89,6 +89,15 @@ export function predictSeconds(v: number, meters: number): number {
   return (lo + hi) / 2;
 }
 
+/**
+ * Maraton z krótszego wyniku i kilometrażu: Vickers i Vertosick 2016 (2303 biegaczy amatorów).
+ * Sam przelicznik z krótszych biegów jest dla wielu osób zbyt optymistyczny, bo nie widzi objętości.
+ */
+export function predictMarathon(meters: number, seconds: number, kmPerWeek: number): number {
+  const riegel = 42_195 / (seconds * (42_195 / meters) ** 1.07);
+  return 42_195 / (0.16018617 + 0.83076202 * riegel + 0.06423826 * (kmPerWeek / 16.09344));
+}
+
 /** Tempo w s/km przy danym ułamku VDOT. */
 export function paceAt(v: number, fraction: number): number {
   const target = v * fraction + 4.6;

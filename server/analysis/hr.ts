@@ -8,8 +8,17 @@ const ZONE_FLOORS: Record<ZoneSport, [number, number, number, number]> = {
 };
 const ZONE_NAMES = ['Regeneracja', 'Tlenowa', 'Tempo', 'Próg', 'VO₂max'];
 
-export function zonesFor(sport: ZoneSport, lthr: number, hrMax: number): Zone[] {
-  const floors = [0, ...ZONE_FLOORS[sport].map((p) => Math.floor(p * lthr))];
+/** Czy LT1 leży na tyle poniżej progu, żeby dało się na nim oprzeć strefy. */
+export const usableLt1 = (lt1: number | null, lthr: number): lt1 is number => lt1 != null && lt1 >= 0.65 * lthr && lt1 <= 0.97 * lthr;
+
+/**
+ * Strefy od progu. LT1 z laboratorium zastępuje stały procent na granicy Z2/Z3,
+ * bo pierwszy próg wypada u różnych osób w bardzo różnym miejscu.
+ */
+export function zonesFor(sport: ZoneSport, lthr: number, hrMax: number, lt1: number | null = null): Zone[] {
+  const [f2, f3, f4, f5] = ZONE_FLOORS[sport];
+  const edges = usableLt1(lt1, lthr) ? [(lt1 * f2) / f3, lt1, lt1 + ((f4 - f3) / (f5 - f3)) * (lthr - lt1), lthr] : [f2, f3, f4, f5].map((p) => p * lthr);
+  const floors = [0, ...edges.map(Math.floor)];
   return floors.map((lo, i) => ({
     n: i + 1,
     name: ZONE_NAMES[i],

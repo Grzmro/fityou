@@ -5,7 +5,7 @@ import { mean, resample, type Grid } from './analysis/series.ts';
 import { askCoach, chatErrorMessage, chatHistory, clearChat } from './coach/chat.ts';
 import { reviewActivity } from './coach/review.ts';
 import { fitness, generateWeek, getCheckin, insights, listPlan, maintainPlan, readiness, runLevel, weekMeta } from './coach/service.ts';
-import { e1rm, EXERCISES, suggestNext, TEMPLATES, type LoggedSet } from './coach/strength.ts';
+import { e1rm, EXERCISES, exercisesFor, suggestNext, TEMPLATES, type LoggedSet } from './coach/strength.ts';
 import { adviseToday } from './coach/readiness.ts';
 import { addDays, isDate, mondayOf, today } from './dates.ts';
 import { kvGet, kvSet, transaction, type DB } from './db.ts';
@@ -332,12 +332,12 @@ export function createApi(db: DB, opts: AppOptions): Hono {
 
   api.get('/strength', (c) => {
     const sets = db.prepare('SELECT date, exercise, weight, reps, rpe FROM strength_sets ORDER BY date, id').all() as unknown as LoggedSet[];
-    const equipment = getProfile(db).equipment;
+    const { equipment, goal } = getProfile(db);
     const planned = listPlan(db, today(), addDays(today(), 13)).find((s) => s.type === 'strength' && s.status === 'planned');
     return c.json({
       templates: Object.entries(TEMPLATES).filter(([k]) => k.startsWith(equipment)).map(([id, t]) => ({
         id, name: t.name,
-        exercises: t.exercises.map((e) => ({ ...EXERCISES[e], suggestion: suggestNext(EXERCISES[e], sets.filter((s) => s.exercise === e)), last: lastSets(sets, e) })),
+        exercises: exercisesFor(id, goal).map((e) => ({ ...e, suggestion: suggestNext(e, sets.filter((s) => s.exercise === e.id)), last: lastSets(sets, e.id) })),
       })),
       suggested: planned?.template ?? `${equipment}-A`,
       history: [...new Set(sets.map((s) => s.exercise))].map((e) => ({ exercise: e, name: EXERCISES[e]?.name ?? e, kind: EXERCISES[e]?.kind ?? 'weight', points: progress(sets.filter((s) => s.exercise === e)) })),

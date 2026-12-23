@@ -8,6 +8,7 @@ import { Overview } from './pages/overview.tsx';
 import { Plan } from './pages/plan.tsx';
 import { ProfilePage } from './pages/profile.tsx';
 import { Records } from './pages/records.tsx';
+import { Research } from './pages/research.tsx';
 import { Sources, type SourcesData } from './pages/sources.tsx';
 import { Strength } from './pages/strength.tsx';
 import { Zones } from './pages/zones.tsx';
@@ -22,6 +23,7 @@ const NAV: [string, string, FC][] = [
   ['/strefy', 'Strefy', Zones],
   ['/forma', 'Forma', Form],
   ['/trener', 'Trener', Coach],
+  ['/badania', 'Badania', Research],
 ];
 
 interface SyncResult {

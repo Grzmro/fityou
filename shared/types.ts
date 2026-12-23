@@ -79,6 +79,10 @@ export interface Physio {
   lthrEstimated: boolean;
   lthrSource: string;
   lthrDate: string | null;
+  /** Typowy błąd metody w bpm; null dla laboratorium i dla szacunku bez pomiaru. */
+  lthrMargin: number | null;
+  /** LT1 z laboratorium wyznacza górę Z2; z opaski jest tylko orientacją. */
+  lt1InZones: boolean;
   lt1: number | null;
   lt2: number | null;
   hrMax: number;

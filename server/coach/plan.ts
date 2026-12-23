@@ -29,7 +29,12 @@ export interface WeekPlan {
 const RATE: Record<SessionType, number> = { easy: 50, long: 52, strides: 52, tempo: 70, threshold: 76, vo2: 78, race: 95, strength: 40, mobility: 5, rest: 0 };
 const SHARE: Partial<Record<SessionType, number>> = { long: 1.6, tempo: 1.15, threshold: 1.15, vo2: 1.1, strides: 0.9, easy: 0.8 };
 const START_LOAD = { beginner: 110, intermediate: 210, advanced: 360 };
-const CYCLE = [1.03, 1.08, 1.12, 0.7];
+const CYCLE = [1.03, 1.08, 1.12, 1];
+const RECOVERY = 0.7;
+/** Tydzień startowy, tydzień przed nim i dwa tygodnie przed nim: średnio około połowy zwykłej objętości. */
+const TAPER = [0.4, 0.6, 0.75];
+/** Dwa tygodnie działają najlepiej w metaanalizach, trzy wypadły najlepiej u maratończyków amatorów. */
+const taperWeeks = (goal: Goal) => (goal.mainSport === 'run' && (goal.raceDistanceKm ?? 10) >= 42 ? 3 : 2);
 
 const LIMITS: Record<ZoneSport, Record<'easy' | 'quality' | 'long', [number, number]>> = {
   run: { easy: [20, 70], quality: [35, 75], long: [35, 150] },
@@ -41,8 +46,9 @@ export function phaseFor(goal: Goal, monday: string): Phase {
   const recovery = weekIndex(monday) % 4 === 3;
   if (goal.type === 'race' && goal.raceDate && goal.raceDate >= monday) {
     const weeks = Math.floor(daysBetween(monday, goal.raceDate) / 7);
-    if (weeks <= ((goal.raceDistanceKm ?? 10) >= 21 ? 1 : 0)) return 'taper';
-    if (recovery) return 'regeneracja';
+    if (weeks < taperWeeks(goal)) return 'taper';
+    // Lżejszy tydzień tuż przed taperem wydłużyłby odpuszczanie ponad trzy tygodnie, a wtedy forma już nie rośnie.
+    if (recovery && weeks > taperWeeks(goal)) return 'regeneracja';
     return weeks <= 5 ? 'szczyt' : weeks <= 12 ? 'budowa' : 'baza';
   }
   if (recovery) return 'regeneracja';
@@ -56,7 +62,7 @@ export function planWeek(ctx: PlanContext): WeekPlan {
 
   const floor = START_LOAD[goal.level] * 0.7;
   const base = Math.max(ctx.recentLoad, floor);
-  const factor = phase === 'taper' ? (raceDay != null ? 0.45 : 0.7) : CYCLE[weekIndex(monday) % 4];
+  const factor = phase === 'taper' ? TAPER[Math.floor(daysBetween(monday, goal.raceDate!) / 7)] : phase === 'regeneracja' ? RECOVERY : CYCLE[weekIndex(monday) % 4];
   const targetLoad = Math.round(Math.min(base * factor, goal.maxHours * 55));
 
   const roles = assignDays(goal, phase, raceDay);
@@ -71,15 +77,17 @@ export function planWeek(ctx: PlanContext): WeekPlan {
     const date = addDays(monday, r.day);
     if (r.type === 'race') sessions.push(raceSession(date, goal));
     else if (r.type) {
-      const minutes = clampMinutes(ctx, r.type, r.sport, ((enduranceLoad * SHARE[r.type]!) / shares / RATE[r.type]) * 60);
-      sessions.push(enduranceSession(ctx, date, r.type, r.sport, minutes));
+      const [minutes, top] = clampMinutes(ctx, r.type, r.sport, ((enduranceLoad * SHARE[r.type]!) / shares / RATE[r.type]) * 60);
+      sessions.push(enduranceSession(ctx, date, r.type, r.sport, minutes, top, phase));
     }
     if (r.strength) {
       const template = `${ctx.equipment}-${letter++ % 2 ? 'B' : 'A'}`;
       sessions.push({
         date, sport: 'strength', type: 'strength', template,
         title: TEMPLATES[template].name,
-        description: r.type ? 'Po treningu wytrzymałościowym albo z przerwą minimum 6 godzin. Zostaw 2 powtórzenia zapasu.' : 'Pełny trening całego ciała. Zostaw 1–2 powtórzenia zapasu w każdej serii.',
+        description: r.type == null ? 'Pełny trening całego ciała. Zostaw 1–2 powtórzenia zapasu w każdej serii.'
+          : HARD.has(r.type) ? 'Najpierw główny trening, siła co najmniej 3 godziny później. Zostaw 2 powtórzenia zapasu.'
+          : 'Przy jednej wspólnej sesji zacznij od siły, a spokojną część zrób po niej. Zostaw 2 powtórzenia zapasu.',
         durationMin: 45, targetLoad: Math.round(RATE.strength * 0.75),
       });
     }
@@ -87,6 +95,8 @@ export function planWeek(ctx: PlanContext): WeekPlan {
   }
   return { phase, targetLoad, why: explain(phase, targetLoad, ctx, raceDay), sessions };
 }
+
+const HARD = new Set<SessionType>(['tempo', 'threshold', 'vo2', 'long']);
 
 interface Role {
   day: number;
@@ -98,13 +108,15 @@ interface Role {
 
 function qualityTypes(goal: Goal, phase: Phase, enduranceDays: number): SessionType[] {
   const max = enduranceDays >= 4 ? 2 : enduranceDays >= 2 ? 1 : 0;
+  // Piramida (więcej progu niż VO₂max) przez większość sezonu; bardziej biegunowo dopiero u zaawansowanych przed krótkim startem.
   if (goal.level === 'beginner') return max ? [phase === 'budowa' || phase === 'szczyt' ? 'tempo' : 'strides'] : [];
   const short = (goal.raceDistanceKm ?? 10) <= 10;
   const byPhase: Record<Phase, SessionType[]> = {
     baza: ['tempo'],
     budowa: ['threshold', 'vo2'],
-    szczyt: short ? ['vo2', 'threshold'] : ['threshold', 'tempo'],
-    taper: ['strides'],
+    szczyt: short ? ['vo2', goal.level === 'advanced' ? 'vo2' : 'threshold'] : ['threshold', 'tempo'],
+    // Taper tnie objętość, a nie intensywność.
+    taper: [short ? 'vo2' : 'threshold'],
     regeneracja: ['strides'],
   };
   const list = goal.type === 'weight' || goal.type === 'strength' ? byPhase[phase].slice(0, 1) : byPhase[phase];
@@ -119,7 +131,8 @@ export function assignDays(goal: Goal, phase: Phase, raceDay: number | null): Ro
   const separate = goal.type === 'strength' ? Math.min(strengthWanted, Math.max(1, days.length - 1)) : Math.max(0, Math.min(strengthWanted, days.length - 4));
   const enduranceDays = days.length - separate;
   const hasLong = raceDay == null && enduranceDays >= 2;
-  const quality = qualityTypes(goal, phase, enduranceDays);
+  // W tygodniu startowym krótki akcent zostaje tylko wtedy, gdy do zawodów są po nim co najmniej 3 dni.
+  const quality = raceDay == null || days[0] <= raceDay - 3 ? qualityTypes(goal, phase, enduranceDays) : [];
   const longDay = days.includes(goal.longDay) ? goal.longDay : days[days.length - 1];
 
   type Slot = SessionType | 'S';
@@ -192,15 +205,18 @@ export function assignDays(goal: Goal, phase: Phase, raceDay: number | null): Ro
   return roles;
 }
 
-function clampMinutes(ctx: PlanContext, type: SessionType, sport: Sport, minutes: number): number {
+/** Długość sesji i jej górna granica, obie w minutach. */
+function clampMinutes(ctx: PlanContext, type: SessionType, sport: Sport, minutes: number): [number, number] {
   const kind = type === 'long' ? 'long' : type === 'easy' || type === 'strides' ? 'easy' : 'quality';
   const [lo, hi] = LIMITS[(['run', 'ride', 'swim'].includes(sport) ? sport : 'run') as ZoneSport][kind];
   let top = hi;
   // Skok pojedynczego treningu ponad 10% względem ostatnich 30 dni podnosi ryzyko kontuzji.
   const longest = ctx.longest[sport];
   if (type === 'long') top = Math.min(hi, longest && longest >= 30 ? longest * 1.1 : lo + 15);
+  else if (sport === 'run' && longest && longest >= 30) top = Math.min(hi, longest * 1.1);
   if (ctx.goal.level === 'beginner' && kind === 'easy') top = Math.min(top, 45);
-  return Math.round(Math.min(Math.max(minutes, lo), Math.max(lo, top)) / 5) * 5;
+  top = Math.max(lo, top);
+  return [Math.round(Math.min(Math.max(minutes, lo), top) / 5) * 5, top];
 }
 
 const pace = (s: number) => {
@@ -208,21 +224,27 @@ const pace = (s: number) => {
   return `${Math.floor(r / 60)}:${String(r % 60).padStart(2, '0')}`;
 };
 
-function reps(minutes: number, rep: number, rest: number, maxWork: number): number {
-  return Math.max(2, Math.min(Math.floor((minutes - 25 + rest) / (rep + rest)), Math.floor(maxWork / rep)));
-}
+/** Ile powtórzeń mieści się w głównej części trwającej `main` minut. */
+const fits = (main: number, rep: number, rest: number) => Math.floor((main + rest) / (rep + rest));
+const between = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(x, hi));
 
-function enduranceSession(ctx: PlanContext, date: string, type: SessionType, sport: Sport, minutes: number): Draft {
+function enduranceSession(ctx: PlanContext, date: string, type: SessionType, sport: Sport, minutes: number, top: number, phase: Phase): Draft {
   const zs = (['ride', 'swim'].includes(sport) ? sport : 'run') as ZoneSport;
   const p = ctx.physio[zs];
   const z = (n: number) => (n === 1 ? `Z1 (do ${p.zones[0].hi} bpm)` : `Z${n} (${p.zones[n - 1].lo}–${p.zones[n - 1].hi} bpm)`);
   const runPaces = sport === 'run' ? ctx.paces : null;
   const at = (s?: number) => (s ? `, tempo ok. ${pace(s - 4)}–${pace(s + 4)}/km` : '');
-  const easyCap = p.lt1 ? `poniżej ${p.lt1} bpm (Twój LT1)` : `w Z1–Z2, do ${p.zones[1].hi} bpm`;
+  const easyCap = p.lt1InZones ? `poniżej ${p.lt1} bpm (Twój LT1)` : `w Z1–Z2, do ${p.zones[1].hi} bpm`;
   const easyPace = runPaces ? `, zwykle ${pace(runPaces.easy[0])}–${pace(runPaces.easy[1])}/km` : '';
   const noun = { run: 'Bieg', ride: 'Rower', swim: 'Pływanie', walk: 'Marsz' }[sport as 'run' | 'ride' | 'swim' | 'walk'] ?? 'Trening';
-  const warm = 'Rozgrzewka 15 min spokojnie';
-  const cool = 'schłodzenie 10 min';
+  const [warmMin, coolMin] = top < 45 ? [10, 5] : [15, 10];
+  const warm = `Rozgrzewka ${warmMin} min spokojnie`;
+  const cool = `schłodzenie ${coolMin} min`;
+  const around = warmMin + coolMin;
+  const taper = phase === 'taper';
+  const sharp = taper ? ' Krótko, ale w pełnym tempie: przed startem odejmujesz objętość, nie intensywność.' : '';
+  /** Minuty części głównej, żeby czas sesji zgadzał się z jej opisem. */
+  let main = 0;
   let title = '';
   let description = '';
   switch (type) {
@@ -231,21 +253,26 @@ function enduranceSession(ctx: PlanContext, date: string, type: SessionType, spo
       description = `Całość ${easyCap}${easyPace}. Masz móc rozmawiać pełnymi zdaniami.${minutes >= 75 ? ' Zabierz picie i 30–60 g węglowodanów na godzinę.' : ''}`;
       break;
     case 'tempo': {
-      const block = Math.round(Math.min(40, Math.max(15, minutes - 25)) / 5) * 5;
+      const block = Math.round(between(minutes - around, 15, 40) / 5) * 5;
+      main = block;
       title = `${noun}: tempo`;
       description = `${warm}, ${block} min ciągiem w ${z(3)}${at(runPaces?.marathon)}, ${cool}. Wysiłek kontrolowany, nie wyścig.`;
       break;
     }
     case 'threshold': {
-      const n = reps(minutes, 8, 2, 32);
+      const n = taper ? 2 : between(fits(minutes - around, 8, 2), 2, 4);
+      main = n * 10 - 2;
       title = `${noun}: próg ${n} × 8 min`;
-      description = `${warm}, ${n} × 8 min w ${z(4)}${at(runPaces?.threshold)}, przerwy 2 min bardzo spokojnie, ${cool}. Ostatnie powtórzenie tak samo równe jak pierwsze.`;
+      description = `${warm}, ${n} × 8 min w ${z(4)}${at(runPaces?.threshold)}, przerwy 2 min bardzo spokojnie, ${cool}. Ostatnie powtórzenie tak samo równe jak pierwsze.${sharp}`;
       break;
     }
     case 'vo2': {
-      const n = Math.max(3, reps(minutes, 3, 2, 18));
+      // Najwięcej dają powtórzenia od 2 minut i co najmniej 15 minut pracy, o ile zmieszczą się w bezpiecznej długości.
+      const want = Math.max(minutes < 45 ? 4 : 5, fits(minutes - around, 3, 2));
+      const n = taper ? 3 : between(Math.min(want, fits(top - around, 3, 2)), 3, top < 45 ? 4 : ctx.goal.level === 'advanced' ? 7 : 6);
+      main = n * 5 - 2;
       title = `${noun}: VO₂max ${n} × 3 min`;
-      description = `${warm}, ${n} × 3 min mocno, docelowo ${z(5)}${at(runPaces?.interval)}, przerwy 2 min spokojnie, ${cool}. Tętno dogania wysiłek dopiero pod koniec powtórzenia, więc na początku pilnuj tempa.`;
+      description = `${warm}, ${n} × 3 min mocno, docelowo ${z(5)}${at(runPaces?.interval)}, przerwy 2 min spokojnie, ${cool}. Tętno dogania wysiłek dopiero pod koniec powtórzenia, więc na początku pilnuj tempa.${sharp}`;
       break;
     }
     case 'strides':
@@ -257,6 +284,10 @@ function enduranceSession(ctx: PlanContext, date: string, type: SessionType, spo
       description = sport === 'walk' ? 'Szybki marsz, swobodny oddech.' : `Całość ${easyCap}${easyPace}. Jeśli tętno ucieka, zwolnij.`;
   }
   if (type === 'long' && sport === 'swim') title = 'Pływanie długie';
+  if (main) {
+    const content = Math.round((around + main) / 5) * 5;
+    minutes = taper ? content : Math.max(minutes, content);
+  }
   return { date, sport, type, title, description, durationMin: minutes, targetLoad: Math.round((RATE[type] * minutes) / 60), template: null };
 }
 
@@ -271,9 +302,9 @@ function explain(phase: Phase, target: number, ctx: PlanContext, raceDay: number
   const compare = recent > 0 ? ` Ostatnie 4 tygodnie to średnio ${recent}.` : ' Nie mam jeszcze historii treningów, więc startuję ostrożnie.';
   const text: Record<Phase, string> = {
     baza: 'Budujemy bazę: dużo spokojnej objętości i jeden umiarkowany akcent.',
-    budowa: 'Faza budowy: akcenty na progu i VO₂max, reszta spokojnie.',
+    budowa: 'Faza budowy: najwięcej spokojnie, mniej na progu, najmniej na VO₂max.',
     szczyt: 'Szczyt przygotowań: akcenty zbliżone do wysiłku startowego.',
-    taper: raceDay != null ? 'Tydzień startowy: mało objętości, cała świeżość na zawody.' : 'Taper: schodzimy z objętości, zostawiamy odrobinę szybkości.',
+    taper: raceDay != null ? 'Tydzień startowy: najmniej objętości, krótkie akcenty zostają.' : 'Taper: objętość mocno w dół, a liczba treningów i ich tempo bez zmian.',
     regeneracja: 'Tydzień lżejszy. Tu organizm przyswaja to, co zrobiły trzy poprzednie.',
   };
   return `${text[phase]} Cel tygodnia: ${target} pkt obciążenia.${compare}`;

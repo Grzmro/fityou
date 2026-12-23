@@ -1,7 +1,8 @@
 import { gunzipSync, gzipSync } from 'node:zlib';
 import type { ActivityAnalysis, ActivityRow, Physio, Profile, Streams, ZoneSport } from '../shared/types.ts';
 import { elevationGain, median } from './analysis/series.ts';
-import { zonesFor } from './analysis/hr.ts';
+import { usableLt1, zonesFor } from './analysis/hr.ts';
+import { DFA_MARGIN, TEST_MARGIN } from './analysis/threshold.ts';
 import { addDays, toLocalIso, today } from './dates.ts';
 import { kvGet, kvSet, type DB } from './db.ts';
 import type { ParsedActivity } from './parsers/types.ts';
@@ -164,7 +165,7 @@ export function getPhysio(db: DB, sport: ZoneSport): Physio {
   let hrMaxSource = 'szacunek domyślny';
   if (p.hrMax) [hrMax, hrMaxSource] = [p.hrMax, 'wpisane ręcznie'];
   else if (observed && observed >= 0.95 * (tanaka ?? hrMax)) [hrMax, hrMaxSource] = [Math.round(observed), 'najwyższe z treningów'];
-  else if (tanaka) [hrMax, hrMaxSource] = [tanaka, 'szacunek z wieku'];
+  else if (tanaka) [hrMax, hrMaxSource] = [tanaka, 'szacunek z wieku, ±11 bpm'];
 
   const rhr = median(listWellness(db, addDays(today(), -21)).filter((w) => w.rhr && w.source !== 'polar').map((w) => w.rhr!));
   let hrRest = 60;
@@ -172,22 +173,32 @@ export function getPhysio(db: DB, sport: ZoneSport): Physio {
   if (p.hrRest) [hrRest, hrRestSource] = [p.hrRest, 'wpisane ręcznie'];
   else if (rhr) [hrRest, hrRestSource] = [Math.round(rhr), 'mediana z 21 dni'];
 
-  const latest = (kind: string, s: ZoneSport) =>
-    db.prepare(`SELECT value, method, date FROM observations WHERE sport = ? AND kind = ? AND status = 'accepted' ORDER BY date DESC, id DESC LIMIT 1`).get(s, kind) as { value: number; method: string; date: string } | undefined;
-  const own = latest('LTHR', sport);
-  const run = sport === 'run' ? undefined : latest('LTHR', 'run');
+  const accepted = db.prepare(`SELECT sport, kind, value, method, date FROM observations WHERE status = 'accepted' ORDER BY date DESC, id DESC`).all() as { sport: string; kind: string; value: number; method: string; date: string }[];
+  const LAB = 'WPIS_RĘCZNY';
+  // Najnowszy test albo laboratorium; LT2 z opaski jest mniej dokładne, więc zastępuje dopiero szacunek z HRmax.
+  const threshold = (s: ZoneSport) => {
+    const mine = accepted.filter((o) => o.sport === s);
+    return mine.find((o) => o.kind === 'LTHR' || (o.kind === 'LT2' && o.method === LAB)) ?? mine.find((o) => o.kind === 'LT2');
+  };
+  const own = threshold(sport);
+  const run = sport === 'run' ? undefined : threshold('run');
+  const strapOnly = own?.kind === 'LT2' && own.method !== LAB;
   let lthr = Math.round(0.9 * hrMax);
   let lthrSource = 'szacunek: 90% HRmax';
-  if (own) [lthr, lthrSource] = [own.value, own.method];
+  if (own) [lthr, lthrSource] = [own.value, strapOnly ? 'LT2 z HRV opaski' : own.method];
   else if (run) [lthr, lthrSource] = [run.value - (sport === 'ride' ? 7 : 10), 'szacunek z progu biegowego'];
   if (!own && !run && sport !== 'run') lthr -= sport === 'ride' ? 7 : 10;
 
-  const version = (db.prepare(`SELECT COUNT(*) AS n FROM observations WHERE sport = ? AND kind = 'LTHR' AND status IN ('accepted', 'superseded')`).get(sport) as { n: number }).n;
+  const version = (db.prepare(`SELECT COUNT(*) AS n FROM observations WHERE sport = ? AND (kind = 'LTHR' OR method = '${LAB}') AND status IN ('accepted', 'superseded')`).get(sport) as { n: number }).n;
+  const latest = (kind: string, method?: string) => accepted.find((o) => o.sport === sport && o.kind === kind && (!method || o.method === method))?.value ?? null;
+  const labLt1 = latest('LT1', LAB);
   return {
-    sport, lthr, lthrEstimated: !own, lthrSource, lthrDate: own?.date ?? null,
-    lt1: latest('LT1', sport)?.value ?? null,
-    lt2: latest('LT2', sport)?.value ?? null,
+    sport, lthr, lthrEstimated: !own || strapOnly, lthrSource, lthrDate: own?.date ?? null,
+    lthrMargin: strapOnly ? DFA_MARGIN : own?.method === 'PROG_30_MIN' ? TEST_MARGIN : null,
+    lt1InZones: usableLt1(labLt1, lthr),
+    lt1: labLt1 ?? latest('LT1'),
+    lt2: latest('LT2', LAB) ?? latest('LT2'),
     hrMax, hrMaxSource, hrRest, hrRestSource, version,
-    zones: zonesFor(sport, lthr, hrMax),
+    zones: zonesFor(sport, lthr, hrMax, labLt1),
   };
 }

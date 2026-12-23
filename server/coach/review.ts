@@ -21,7 +21,7 @@ export function reviewActivity(a: ActivityRow, x: ActivityAnalysis | null, sessi
   if (x?.decoupling != null && z && total > 2400 && (z[0] + z[1] + z[2]) / total > 0.8) {
     const d = x.decoupling;
     const v = Math.abs(d).toFixed(1).replace('.', ',');
-    if (d < 5) out.push({ tone: 'good', title: 'Stabilna wydolność tlenowa', text: `Relacja tempa do tętna zmieniła się tylko o ${v}% między połowami. Poniżej 5% oznacza dobrą bazę na ten dystans.` });
+    if (d < 5) out.push({ tone: 'good', title: 'Stabilna wydolność tlenowa', text: `Relacja tempa do tętna zmieniła się tylko o ${v}% między połowami. Trenerzy przyjmują poniżej 5% za dobrą bazę na ten dystans.` });
     else out.push({ tone: 'info', title: 'Tętno dryfuje', text: `W drugiej połowie to samo tempo kosztowało o ${v}% więcej. Pomoże więcej spokojnej objętości, chłodniejsza pora i picie po drodze.` });
   }
   if (x?.strapVsWatch) {
